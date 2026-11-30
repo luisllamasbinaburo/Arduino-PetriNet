@@ -1,324 +1,278 @@
-# Librería PetriNet
+<p align="center">
+  <img src="docs/images/banner.svg" alt="PetriNet: Petri nets for Arduino, ESP8266 and ESP32" width="100%">
+</p>
 
-La librería PetriNet implementa una red de Petri que puede ejecutarse en un procesador como Arduino.
+<p align="center">
+  <a href="https://github.com/luisllamasbinaburo/Arduino-PetriNet/actions/workflows/ci.yml"><img src="https://github.com/luisllamasbinaburo/Arduino-PetriNet/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://www.arduino.cc/reference/en/libraries/petrinetlib/"><img src="https://img.shields.io/badge/Arduino-Library%20Manager-00979D?logo=arduino&logoColor=white" alt="Arduino Library Manager"></a>
+  <img src="https://img.shields.io/badge/platforms-AVR%20%7C%20ESP8266%20%7C%20ESP32%20%7C%20any-blue" alt="Platforms">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License"></a>
+</p>
 
-Más información https://www.luisllamas.es/libreria-de-arduino-petrinet/
+**PetriNet** runs [Petri nets](https://en.wikipedia.org/wiki/Petri_net) on a microcontroller. Use it when your sketch has several things going on at once that must wait for each other: two motors that must both finish before the next step, a machine that needs a part *and* a free robot, a crossing that only turns red when someone pressed the button.
 
-## Instrucciones de uso
+You draw the net (places, transitions, marks), give each transition a condition and an action, and call `Update()` in `loop()`. No `delay()`, no tangle of flags.
 
-La red de Petri se inicializa indicando el número de estados y transiciones. Ambos, estados y transiciones, están identificados por un entero de 8bits (0 a 255).
+<p align="center">
+  <img src="docs/images/traffic_light.svg" alt="Animated Petri net of a pedestrian crossing" width="100%">
+</p>
 
-Para crear las transiciones entre estados se emplea la función `SetTransition()`, que recibe como parámetros el número identificador de la transición, los estados de entrada y el número, los estados de salida y su número, la función de disparo de la transición y, opcionalmente, la acción acción asociada a realizar al disparar la transición.
+<p align="center"><sub>The <a href="examples/TrafficLight/TrafficLight.ino">TrafficLight</a> example running. Animation made by the <a href="tools/simulator">simulator</a> with the real library.</sub></p>
 
-Adicionalmente, estos parámetros de la transición pueden modificarse a posteriori con las funciones `SetTransitionInputs()`, `SetTransitionOutputs()`, `SetTransitionAction()` y `SetTransitionCondition()`.
+---
 
-Para inicializar o modificar el estado de la red de Petri, podemos usar la función SetMarkup(), que establece el número de marcas de un estado. También podemos obtener el número de marcas actual de un estado con la función GetMarkup().
+## Contents
 
-Finalmente, la función `Update()` realiza la actualización de la red de Petri. Calcula las entradas sensibilizadas, las condiciones de disparo y, en caso necesario, actualiza las marcas de los estados y dispara las acciones oportunas.
+- [Why a Petri net?](#why-a-petri-net)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [How it works](#how-it-works)
+- [Examples](#examples)
+- [Reference](#reference)
+- [Tips and limitations](#tips-and-limitations)
+- [Simulator and tests](#simulator-and-tests)
+- [License](#license)
 
-Las condiciones de las transiciones deben ser lo más ligeras posible, ya que son evaluadas cada vez que se dispara la función `Update()`. Por tanto, conviene evitar realizar cálculos pesados en las mismas, si no evaluar condiciones simples, y realizar los cálculos cuando sea conveniente en el bucle principal.
+---
 
-Por ejemplo, si estamos esperando una comunicación, es mejor realizarla únicamente en el bucle, y evaluar las transiciones con el resultado. De lo contrario realizaríamos la comunicación en cada transición, ralenticiendo innecesariamente la actualización de la red de Petri.
+## Why a Petri net?
+
+A **state machine** is always in exactly one state. That is perfect for a single device, but it gets awkward as soon as two processes run in parallel: you end up with a state for every combination, or with flags that say "A finished, still waiting for B".
+
+A **Petri net** can be in several places at the same time, so each process keeps its own simple cycle and the net only joins them where they must meet.
+
+| | State machine | Petri net |
+|---|---|---|
+| Active states | one | as many as marks |
+| Parallel processes | combine their states by hand | each one is its own branch |
+| "Wait until A **and** B are done" | flags and `if`s | a transition with two inputs |
+| Count things (parts in a buffer, free slots) | extra variables | number of marks in a place |
+
+If your problem is a single sequence, a state machine is simpler (see [Arduino-StateMachine](https://github.com/luisllamasbinaburo/Arduino-StateMachine)). If it has parallel branches, synchronization or shared resources, use a Petri net.
+
+**Highlights**
+
+- **Non-blocking**: `Update()` returns immediately, `loop()` stays free.
+- **Conditions and actions** are plain functions or lambdas.
+- **Lightweight**: no dependencies, about 11 bytes of RAM per transition and 2 per place on an Arduino UNO.
+- **Tested**: unit tests on PC and CI that compiles every example for AVR, ESP8266 and ESP32.
+
+---
+
+## Installation
+
+**Arduino IDE (Library Manager)**
+1. *Sketch → Include Library → Manage Libraries…*
+2. Search for **PetriNetLib** and click *Install*.
+
+**Arduino IDE (ZIP)**
+1. Download this repository as ZIP (*Code → Download ZIP*).
+2. *Sketch → Include Library → Add .ZIP Library…* and select the file.
+
+**PlatformIO** (`platformio.ini`)
+```ini
+lib_deps =
+    https://github.com/luisllamasbinaburo/Arduino-PetriNet.git
+```
+
+---
+
+## Quick start
+
+Blink the built-in LED with a two-place net. Any board, nothing to wire.
+
+<p align="center">
+  <img src="docs/images/blink.svg" alt="Animated Petri net that blinks an LED" width="560">
+</p>
+
+```cpp
+#include "PetriNetLib.h"
+
+enum Place { On, Off };
+enum Transition { TurnOff, TurnOn };
+
+PetriNet net(2, 2);   // 2 places, 2 transitions
+
+// Each transition moves the mark from one place to the other.
+// Arrays must outlive the net: make them global or static.
+const uint8_t onPlace[]  = { On };
+const uint8_t offPlace[] = { Off };
+
+unsigned long lastChange = 0;
+
+bool halfSecondPassed() { return millis() - lastChange >= 500; }
+
+void ledOn()  { digitalWrite(LED_BUILTIN, HIGH); lastChange = millis(); }
+void ledOff() { digitalWrite(LED_BUILTIN, LOW);  lastChange = millis(); }
+
+void setup()
+{
+  pinMode(LED_BUILTIN, OUTPUT);
+
+  //                 transition  inputs  n   outputs   n   condition          action
+  net.SetTransition(TurnOff,    onPlace, 1, offPlace, 1, halfSecondPassed, ledOff);
+  net.SetTransition(TurnOn,     offPlace, 1, onPlace, 1, halfSecondPassed, ledOn);
+
+  net.SetMarkup(On, 1);   // initial state: one mark in "On"
+  ledOn();
+}
+
+void loop()
+{
+  net.Update();
+}
+```
+
+That is the whole pattern: **create the net → describe each transition → put the initial marks → call `Update()`**.
+
+---
+
+## How it works
+
+A Petri net has three ingredients:
+
+- **Places** (circles) hold **marks** (dots). A mark means "this is happening" or "this is available".
+- **Transitions** (bars) move marks: from their **input** places to their **output** places.
+- **Arcs** (arrows) say which places are inputs and outputs of each transition.
+
+A transition **fires** when every input place has at least one mark **and** its condition returns `true`. Firing removes one mark from each input, adds one mark to each output, and then calls the action.
+
+<p align="center">
+  <img src="docs/images/how_it_works.svg" alt="Animation of the firing rule" width="640">
+</p>
+
+With that single rule you get the classic building blocks:
+
+| Pattern | How | Example |
+|---|---|---|
+| **Sequence** | output of one transition is the input of the next | Blink |
+| **Fork** (start things in parallel) | one transition with several outputs | Synchronization, T0 |
+| **Join** (wait for all of them) | one transition with several inputs | Synchronization, T2 |
+| **Event from outside** | `loop()` adds a mark with `SetMarkup()` | TrafficLight, Request |
+| **Resource / counter** | a place with several marks | — |
+
+### What happens in `Update()`
+
+1. Every transition is checked against the **current** marking: inputs marked and condition `true`.
+2. The ones that pass fire **in index order**. If two of them need the same mark, the first one gets it (lower index wins).
+3. Marks produced in this call are not used until the **next** call, so a mark moves at most one step per `Update()`.
+
+`Update()` returns `true` if anything fired, which is handy to print the state only when it changes.
+
+---
+
+## Examples
+
+| Example | What it shows | Hardware |
+|---|---|---|
+| [Blink](examples/Blink/Blink.ino) | The smallest net: two places, two timed transitions | Built-in LED |
+| [TrafficLight](examples/TrafficLight/TrafficLight.ino) | Pedestrian crossing. External events as marks, a transition with no condition | 3 LEDs + 1 button |
+| [Synchronization](examples/Synchronization/Synchronization.ino) | Two stations that run in parallel, meet at two points and have a timeout | Serial Monitor only |
+| [Inheritance](examples/Inheritance/Inheritance.ino) | The same net packaged in a class derived from `PetriNet` | Serial Monitor only |
+
+<details>
+<summary><b>Synchronization example, animated</b></summary>
+
+<p align="center">
+  <img src="docs/images/synchronization.svg" alt="Animated Petri net of two synchronized stations" width="100%">
+</p>
+
+Send `A` or `B` from the Serial Monitor (9600 baud). T0 and T2 need a mark in both stations, so neither station can go past them alone. If station B waits more than 5 s at SB2, T6 sends it back.
+
+</details>
+
+<details>
+<summary><b>TrafficLight wiring</b></summary>
+
+| Part | Pin |
+|---|---|
+| Green LED (with 220 Ω resistor) | 2 |
+| Yellow LED (with 220 Ω resistor) | 3 |
+| Red LED (with 220 Ω resistor) | 4 |
+| Push button to GND (internal pull-up) | 7 |
+
+</details>
+
+---
+
+## Reference
+
+```cpp
+#include "PetriNetLib.h"
+```
 
 ### Constructor
-La clase PetriNet se instancia a través de su constructor.
-```c++
-PetriNet(uint8_t numStates, uint8_t numTransitions);
+
+| | |
+|---|---|
+| `PetriNet(uint8_t numStates, uint8_t numTransitions)` | Places are numbered `0 … numStates-1`, transitions `0 … numTransitions-1`. Up to 255 of each. |
+
+### Running the net
+
+| Method | Description |
+|---|---|
+| `bool Update()` | Fires every transition that can fire. Returns `true` if at least one fired. Call it in `loop()`. |
+
+### Defining transitions
+
+| Method | Description |
+|---|---|
+| `void SetTransition(t, inputs, numInputs, outputs, numOutputs, condition = nullptr, action = nullptr)` | Configures transition `t`. `inputs` and `outputs` are arrays of place numbers. |
+| `void SetTransitionInputs(t, inputs)` | Replaces the input array, keeping the count. |
+| `void SetTransitionInputs(t, inputs, numInputs)` | Replaces the input array and the count. |
+| `void SetTransitionOutputs(t, outputs)` | Replaces the output array, keeping the count. |
+| `void SetTransitionOutputs(t, outputs, numOutputs)` | Replaces the output array and the count. |
+| `void SetTransitionCondition(t, condition)` | Changes the condition. `nullptr` = always true. |
+| `void SetTransitionAction(t, action)` | Changes the action. `nullptr` = no action. |
+
+Condition and action types:
+
+```cpp
+typedef bool (*PetriNet::PetriNetCondition)();   // return true to allow firing
+typedef void (*PetriNet::PetriNetAction)();      // called after firing
 ```
 
-### Uso PetriNet
-```c++
-  // Actualizar la red de petri
-  void Update();
+### Marks
 
-  // Configura las transiciones
-  void SetTransition(uint8_t transition, uint8_t* inputs, uint8_t numInputs, uint8_t* outputs, uint8_t numOutputs, PetriNetCondition condition, PetriNetAction action) const;
-  void SetTransitionInputs(uint8_t transition, uint8_t* inputs) const;
-  void SetTransitionOutputs(uint8_t transition, uint8_t* outputs) const;
-  void SetTransitionAction(uint8_t transition, PetriNetAction action) const;
-  void SetTransitionCondition(uint8_t transition, PetriNetCondition condition) const;
-  
-  // Establecer, obtener, o eliminar las marcas de los estados
-  void ClearMarks() const;
-  void SetMarkup(uint8_t state, uint8_t marks) const;
-  uint8_t GetMarkup(uint8_t state) const;
-```
-## Ejemplos
-La librería PetriNet incluye los siguientes ejemplos para ilustrar su uso.
+| Method | Description |
+|---|---|
+| `void SetMarkup(uint8_t place, uint8_t marks)` | Sets the number of marks of a place. Use it for the initial marking and to inject external events. |
+| `uint8_t GetMarkup(uint8_t place) const` | Marks in a place. |
+| `void ClearMarks()` | Removes every mark. |
+| `uint8_t GetNumStates() const` | Number of places. |
+| `uint8_t GetNumTransitions() const` | Number of transitions. |
 
-* Simple: Ejemplo que muestra el uso de PetriNet
-```c++
-#include "PetriNetLib.h"
+Out-of-range indices are ignored (`GetMarkup` returns 0), and marks saturate at 255.
 
-enum Input
-{
-	ForwardA = 0,
-	ForwardB = 1,
-	Unknown = 2
-};
+---
 
-Input input;
+## Tips and limitations
 
-PetriNet petriNet(8, 7);
+- **The arrays are not copied.** `SetTransition()` stores a pointer to your `inputs`/`outputs` arrays, so they must be global or `static`. A local array in `setup()` will be gone when `setup()` returns.
+- **Conditions are plain function pointers.** Lambdas work only if they capture nothing (`[]() { ... }`). Use global variables to share data with them, as the examples do.
+- **Keep conditions cheap.** They run on every `Update()`. Read the sensor or the serial port once in `loop()`, store the result, and let the conditions compare it.
+- **Give each place a name** with an `enum`. `SetMarkup(Red, 1)` reads much better than `SetMarkup(2, 1)`. Avoid names that Arduino already uses, like `A0` or `B1`.
+- **Order matters on conflicts.** When two transitions compete for the same mark, the one with the lower index wins. Give it the index of the one you want to prioritise.
+- **Memory**: the net uses `new` once in the constructor (about 11 bytes per transition and 2 per place on AVR). Create it as a global and it never allocates again.
 
-void setup()
-{
-	Serial.begin(9600);
-	
-	// Definicion de la red de petri del ejemplo
-	// Entradas y salidas de los estados
-	static uint8_t inputs0[] = { 0, 4 };
-	static uint8_t outputs0[] = { 1, 5 };
+---
 
-	static uint8_t inputs1[] = { 1 };
-	static uint8_t outputs1[] = { 2 };
+## Simulator and tests
 
-	static uint8_t inputs2[] = { 2, 6 };
-	static uint8_t outputs2[] = { 3, 7 };
+The library logic is tested on the PC, no board needed:
 
-	static uint8_t inputs3[] = { 3 };
-	static uint8_t outputs3[] = { 0 };
-
-	static uint8_t inputs4[] = { 5 };
-	static uint8_t outputs4[] = { 6 };
-
-	static uint8_t inputs5[] = { 7 };
-	static uint8_t outputs5[] = { 4 };
-	
-	// Transiciones
-	petriNet.SetTransition(0, inputs0, 2, outputs0, 2,
-		[]() -> bool {return input == Input::ForwardA || input == Input::ForwardB; },
-		[]() {Serial.println("Fired T0"); printMarkup(); });
-
-	petriNet.SetTransition(1, inputs1, 1, outputs1, 1,
-		[]() -> bool {return input == Input::ForwardA; },
-		[]() {Serial.println("Fired T1"); printMarkup(); });
-
-	petriNet.SetTransition(2, inputs2, 2, outputs2, 2,
-		[]() -> bool {return input == Input::ForwardA || input == Input::ForwardB; },
-		[]() {Serial.println("Fired T2"); printMarkup(); });
-
-	petriNet.SetTransition(3, inputs3, 1, outputs3, 1,
-		[]() -> bool {return input == Input::ForwardA; },
-		[]() {Serial.println("Fired T3"); printMarkup(); });
-
-	petriNet.SetTransition(4, inputs4, 1, outputs4, 1,
-		[]() -> bool {return input == Input::ForwardB; },
-		[]() {Serial.println("Fired T4"); printMarkup(); activateTimer(); });
-
-	petriNet.SetTransition(5, inputs5, 1, outputs5, 1,
-		[]() -> bool {return input == Input::ForwardB; },
-		[]() {Serial.println("Fired T5");  printMarkup(); });
-
-	petriNet.SetTransition(6, outputs4, 1, inputs4, 1,
-		timerExpired,
-		[]() {Serial.println("Reseting T6"); printMarkup(); });
-
-	// Marcado inicial
-	petriNet.SetMarkup(0, 1);
-	petriNet.SetMarkup(4, 1);
-	
-	printMarkup();  // Mostrar el estado inicial
-}
-
-void loop()
-{
-	input = static_cast<Input>(readInput());
-
-	petriNet.Update();
-}
-
-// Realiza la lectura de un caracter para el ejemplo
-int readInput()
-{
-	Input currentInput = Input::Unknown;
-	if (Serial.available())
-	{
-		char incomingChar = Serial.read();
-
-		switch (incomingChar)
-		{
-		case 'A': currentInput = Input::ForwardA; break;
-		case 'B': currentInput = Input::ForwardB; break;
-		default: break;
-		}
-	}
-
-	return currentInput;
-}
-
-// Para debug del ejemplo
-void printMarkup()
-{
-	Serial.print(petriNet.GetMarkup(0));
-	Serial.print(petriNet.GetMarkup(1));
-	Serial.print(petriNet.GetMarkup(2));
-	Serial.println(petriNet.GetMarkup(3));
-
-	Serial.print(petriNet.GetMarkup(4));
-	Serial.print(petriNet.GetMarkup(5));
-	Serial.print(petriNet.GetMarkup(6));
-	Serial.println(petriNet.GetMarkup(7));
-}
-
-// Timer para la transicion 6
-unsigned long previousMillis;
-bool isTimerON = false;
-
-void activateTimer()
-{
-	isTimerON = true;
-	previousMillis = millis();
-}
-
-bool timerExpired()
-{
-	if (isTimerON == false) return false;
-
-	if ((unsigned long)(millis() - previousMillis) >= 5000)
-		return true;
-	return false;
-}
+```bash
+g++ -std=c++11 -Wall -I src src/PetriNetLib.cpp extras/test/tests.cpp -o tests && ./tests
 ```
 
+The animations in this README are made by [`tools/simulator`](tools/simulator), which runs the real library with a fake clock and writes each step as a frame of an animated SVG. Use it to try your own nets on the PC.
 
+GitHub Actions runs the tests (C++11/17/20), compiles every example for Arduino UNO, ESP8266 and ESP32, and runs `arduino-lint` on each push. See [CHANGELOG.md](CHANGELOG.md) for what changed in 1.1.
 
-* Ejemplo herencia: Ejemplo que muestra el uso de PetriNet mediante una clase derivada.
-```c++
-#include "PetriNetLib.h"
+---
 
-enum Input
-{
-	ForwardA = 0,
-	ForwardB = 1,
-	Unknown = 2
-};
+## License
 
-Input input;
+PetriNet is © Luis Llamas, licensed under the [Apache License 2.0](LICENSE).
 
-// Definicion de la red de petri del ejemplo
-class MyPetriNet : public PetriNet
-{
-public:
-	MyPetriNet() : PetriNet(8, 7)
-	{
-		// Entradas y salidas de los estados
-		static uint8_t inputs0[] = { 0, 4 };
-		static uint8_t outputs0[] = { 1, 5 };
-
-		static uint8_t inputs1[] = { 1 };
-		static uint8_t outputs1[] = { 2 };
-
-		static uint8_t inputs2[] = { 2, 6 };
-		static uint8_t outputs2[] = { 3, 7 };
-
-		static uint8_t inputs3[] = { 3 };
-		static uint8_t outputs3[] = { 0 };
-
-		static uint8_t inputs4[] = { 5 };
-		static uint8_t outputs4[] = { 6 };
-
-		static uint8_t inputs5[] = { 7 };
-		static uint8_t outputs5[] = { 4 };
-
-		// Transiciones
-		SetTransition(0, inputs0, 2, outputs0, 2,
-			[]() -> bool {return input == Input::ForwardA || input == Input::ForwardB; },
-			[]() {Serial.println("Fired T0"); printMarkup(); });
-
-		SetTransition(1, inputs1, 1, outputs1, 1,
-			[]() -> bool {return input == Input::ForwardA; },
-			[]() {Serial.println("Fired T1"); printMarkup(); });
-
-		SetTransition(2, inputs2, 2, outputs2, 2,
-			[]() -> bool {return input == Input::ForwardA || input == Input::ForwardB; },
-			[]() {Serial.println("Fired T2"); printMarkup(); });
-
-		SetTransition(3, inputs3, 1, outputs3, 1,
-			[]() -> bool {return input == Input::ForwardA; },
-			[]() {Serial.println("Fired T3"); printMarkup(); });
-
-		SetTransition(4, inputs4, 1, outputs4, 1,
-			[]() -> bool {return input == Input::ForwardB; },
-			[]() {Serial.println("Fired T4"); printMarkup(); activateTimer(); });
-
-		SetTransition(5, inputs5, 1, outputs5, 1,
-			[]() -> bool {return input == Input::ForwardB; },
-			[]() {Serial.println("Fired T5"); printMarkup(); });
-
-		SetTransition(6, outputs4, 1, inputs4, 1,
-			timerExpired,
-			[]() {Serial.println("Reseting T6"); printMarkup(); });
-
-		// Marcado inicial
-		SetMarkup(0, 1);
-		SetMarkup(4, 1);
-	}
-};
-
-MyPetriNet petriNet;
-
-void setup()
-{
-	Serial.begin(9600);
-	printMarkup();  // Mostrar el estado inicial
-}
-
-void loop()
-{
-	input = static_cast<Input>(readInput());
-	petriNet.Update();
-}
-
-// Realiza la lectura de un caracter para el ejemplo
-int readInput()
-{
-	Input currentInput = Input::Unknown;
-	if (Serial.available())
-	{
-		char incomingChar = Serial.read();
-
-		switch (incomingChar)
-		{
-		case 'A': currentInput = Input::ForwardA; break;
-		case 'B': currentInput = Input::ForwardB; break;
-		default: break;
-		}
-	}
-
-	return currentInput;
-}
-
-// Para debug del ejemplo
-void printMarkup()
-{
-	Serial.print(petriNet.GetMarkup(0));
-	Serial.print(petriNet.GetMarkup(1));
-	Serial.print(petriNet.GetMarkup(2));
-	Serial.println(petriNet.GetMarkup(3));
-
-	Serial.print(petriNet.GetMarkup(4));
-	Serial.print(petriNet.GetMarkup(5));
-	Serial.print(petriNet.GetMarkup(6));
-	Serial.println(petriNet.GetMarkup(7));
-}
-
-// Timer para la transicion 6
-unsigned long previousMillis;
-bool isTimerON = false;
-
-void activateTimer()
-{
-	isTimerON = true;
-	previousMillis = millis();
-}
-
-bool timerExpired()
-{
-	if (isTimerON == false) return false;
-
-	if ((unsigned long)(millis() - previousMillis) >= 5000)
-		return true;
-	return false;
-}
-```
+More Arduino tutorials and libraries at **[luisllamas.es](https://www.luisllamas.es)**. The original article (in Spanish) is [Librería de Arduino PetriNet](https://www.luisllamas.es/libreria-de-arduino-petrinet/).

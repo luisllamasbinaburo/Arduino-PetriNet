@@ -6,6 +6,8 @@
 # Datatypes (KEYWORD1)
 #######################################
 PetriNet	KEYWORD1
+PetriNetCondition	KEYWORD1
+PetriNetAction	KEYWORD1
 
 #######################################
 # Methods and Functions (KEYWORD2)
@@ -19,6 +21,8 @@ SetTransitionAction	KEYWORD2
 SetTransitionCondition	KEYWORD2
 SetMarkup	KEYWORD2
 GetMarkup	KEYWORD2
+GetNumStates	KEYWORD2
+GetNumTransitions	KEYWORD2
 
 #######################################
 # Constants (LITERAL1)
