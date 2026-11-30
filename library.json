@@ -1,0 +1,24 @@
+{
+  "name": "PetriNetLib",
+  "version": "1.1.0",
+  "description": "Petri nets for Arduino: model processes that run in parallel, wait for each other and share resources. Non-blocking, no dependencies.",
+  "keywords": "petri net, state machine, concurrency, synchronization, automation, plc, fsm",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/luisllamasbinaburo/Arduino-PetriNet.git"
+  },
+  "authors": [
+    {
+      "name": "Luis Llamas",
+      "url": "https://www.luisllamas.es",
+      "maintainer": true
+    }
+  ],
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/luisllamasbinaburo/Arduino-PetriNet",
+  "frameworks": "arduino",
+  "platforms": "*",
+  "export": {
+    "exclude": ["tools", "docs", "extras"]
+  }
+}
